@@ -45,3 +45,6 @@ terraform.rc
 
 # Local secrets
 .env
+
+# Google Cloud federated credentials
+gha-creds-*.json
