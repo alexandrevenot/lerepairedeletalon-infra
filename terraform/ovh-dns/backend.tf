@@ -1,6 +1,6 @@
 terraform {
-    backend "gcs" {
-        bucket = "lrde-terraform-state"
-        prefix = "ovh-dns"
-    }
+  backend "gcs" {
+    bucket = "lrde-terraform-state"
+    prefix = "ovh-dns"
+  }
 }
