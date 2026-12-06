@@ -1,7 +1,7 @@
 resource "ovh_dedicated_server" "lrde" {
   service_name = "ns3070787.ip-5-135-131.eu"
 
-  display_name    = "lrde-production"
+  display_name    = "ns3070787.ip-5-135-131.eu"
   monitoring      = true
   no_intervention = false
 
