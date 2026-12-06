@@ -1,0 +1,34 @@
+
+name: Terraform - MongoDB Atlas
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'terraform/mongodb-atlas/**'
+      - '.github/workflows/terraform-mongodb-atlas.yml'
+      - '.github/workflows/terraform-reusable.yml'
+
+  push:
+    branches: [main]
+    paths:
+      - 'terraform/mongodb-atlas/**'
+      - '.github/workflows/terraform-mongodb-atlas.yml'
+      - '.github/workflows/terraform-reusable.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  terraform:
+    uses: ./.github/workflows/terraform-reusable.yml
+
+    with:
+      component: mongodb-atlas
+
+    secrets:
+      MONGODB_ATLAS_CLIENT_ID: ${{ secrets.MONGODB_ATLAS_CLIENT_ID }}
+      MONGODB_ATLAS_CLIENT_SECRET: ${{ secrets.MONGODB_ATLAS_CLIENT_SECRET }}

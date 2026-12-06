@@ -1,0 +1,170 @@
+
+name: Terraform Reusable Workflow
+
+on:
+  workflow_call:
+    inputs:
+      component:
+        description: Terraform component directory name
+        required: true
+        type: string
+
+    secrets:
+      OVH_APPLICATION_KEY:
+        required: false
+      OVH_APPLICATION_SECRET:
+        required: false
+      OVH_CONSUMER_KEY:
+        required: false
+      MONGODB_ATLAS_CLIENT_ID:
+        required: false
+      MONGODB_ATLAS_CLIENT_SECRET:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ inputs.component }}-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: terraform/${{ inputs.component }}
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_VERSION: "1.17.2"
+  TF_STATE_BUCKET: "lrde-terraform-state"
+
+jobs:
+  validate:
+    name: Terraform Validate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+
+      - name: Initialize Terraform
+        run: terraform init -backend=false -input=false -lockfile=readonly
+
+      - name: Validate configuration
+        run: terraform validate
+
+  plan:
+    name: Terraform Plan
+    runs-on: ubuntu-latest
+    needs: validate
+
+    if: >
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+       github.event_name == 'workflow_dispatch')
+
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      OVH_ENDPOINT: ${{ vars.OVH_ENDPOINT }}
+      OVH_APPLICATION_KEY: ${{ secrets.OVH_APPLICATION_KEY }}
+      OVH_APPLICATION_SECRET: ${{ secrets.OVH_APPLICATION_SECRET }}
+      OVH_CONSUMER_KEY: ${{ secrets.OVH_CONSUMER_KEY }}
+      MONGODB_ATLAS_CLIENT_ID: ${{ secrets.MONGODB_ATLAS_CLIENT_ID }}
+      MONGODB_ATLAS_CLIENT_SECRET: ${{ secrets.MONGODB_ATLAS_CLIENT_SECRET }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+
+      - name: Initialize Terraform
+        run: terraform init -input=false -lockfile=readonly
+
+      - name: Terraform Plan
+        run: terraform plan -input=false -no-color -lock-timeout=60s -out=tfplan
+
+      - name: Setup Google Cloud CLI
+        if: github.event_name == 'workflow_dispatch'
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Save Terraform Plan
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          gcloud storage cp tfplan \
+            gs://${TF_STATE_BUCKET}/plans/${{ inputs.component }}/${{ github.run_id }}-${{ github.run_attempt }}.tfplan
+
+  apply:
+    name: Terraform Apply
+    runs-on: ubuntu-latest
+    needs: plan
+
+    if: >
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch'
+
+    environment: production
+
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      OVH_ENDPOINT: ${{ vars.OVH_ENDPOINT }}
+      OVH_APPLICATION_KEY: ${{ secrets.OVH_APPLICATION_KEY }}
+      OVH_APPLICATION_SECRET: ${{ secrets.OVH_APPLICATION_SECRET }}
+      OVH_CONSUMER_KEY: ${{ secrets.OVH_CONSUMER_KEY }}
+      MONGODB_ATLAS_CLIENT_ID: ${{ secrets.MONGODB_ATLAS_CLIENT_ID }}
+      MONGODB_ATLAS_CLIENT_SECRET: ${{ secrets.MONGODB_ATLAS_CLIENT_SECRET }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+
+      - name: Setup Google Cloud CLI
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Initialize Terraform
+        run: terraform init -input=false -lockfile=readonly
+
+      - name: Download Terraform Plan
+        run: |
+          gcloud storage cp \
+            gs://${TF_STATE_BUCKET}/plans/${{ inputs.component }}/${{ github.run_id }}-${{ github.run_attempt }}.tfplan \
+            tfplan
+
+      - name: Terraform Apply
+        run: terraform apply -input=false -no-color -lock-timeout=60s tfplan
+
+      - name: Delete Terraform Plan
+        run: |
+          gcloud storage rm \
+            gs://${TF_STATE_BUCKET}/plans/${{ inputs.component }}/${{ github.run_id }}-${{ github.run_attempt }}.tfplan
